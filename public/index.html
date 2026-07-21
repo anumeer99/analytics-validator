@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Analytics Validator</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    :root {
+      --primary: #1976D2;
+      --primary-dark: #1565C0;
+      --secondary: #26A69A;
+      --danger: #FF5252;
+      --warning: #FF9800;
+      --success: #4CAF50;
+      --bg: #F5F5F5;
+      --surface: #FFFFFF;
+      --text: #212121;
+      --text-secondary: #757575;
+      --border: #E0E0E0;
+      --code-bg: #F8F9FA;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    header { background: var(--primary); color: white; padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    header h1 { font-size: 20px; font-weight: 600; }
+    .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 12px; font-size: 13px; font-weight: 500; }
+    .status-badge.active { background: rgba(76, 175, 80, 0.2); color: #E8F5E9; }
+    .status-badge.inactive { background: rgba(255, 255, 255, 0.15); color: rgba(255, 255, 255, 0.7); }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .status-dot.active { background: var(--success); animation: pulse 2s infinite; }
+    .status-dot.inactive { background: rgba(255, 255, 255, 0.4); }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+    .controls { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; align-items: center; }
+    .btn { padding: 8px 20px; border: none; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 6px; }
+    .btn:hover { filter: brightness(0.9); }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { background: var(--primary); color: white; }
+    .btn-danger { background: var(--danger); color: white; }
+    .btn-secondary { background: var(--secondary); color: white; }
+    .btn-outline { background: transparent; color: var(--text-secondary); border: 1px solid var(--border); }
+    .btn-outline:hover { background: var(--bg); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-sm { padding: 5px 12px; font-size: 12px; }
+    .search-box { flex: 1; min-width: 200px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 6px; font-size: 14px; outline: none; }
+    .search-box:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.15); }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 0; margin-bottom: 20px; border-bottom: 2px solid var(--border); }
+    .tab { padding: 10px 20px; font-size: 14px; font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -2px; color: var(--text-secondary); transition: all 0.15s; }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Upload area */
+    .upload-area { border: 2px dashed var(--border); border-radius: 12px; padding: 40px; text-align: center; cursor: pointer; transition: all 0.2s; background: var(--surface); margin-bottom: 20px; }
+    .upload-area:hover { border-color: var(--primary); background: #E3F2FD; }
+    .upload-area.dragover { border-color: var(--primary); background: #E3F2FD; }
+    .upload-area.has-file { border-color: var(--success); background: #E8F5E9; border-style: solid; }
+    .upload-area .icon { font-size: 48px; margin-bottom: 12px; opacity: 0.4; }
+    .upload-area h3 { font-size: 16px; margin-bottom: 4px; }
+    .upload-area p { font-size: 13px; color: var(--text-secondary); }
+    .upload-area input[type="file"] { display: none; }
+
+    .upload-status { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+    .upload-status.success { background: #E8F5E9; color: #2E7D32; border: 1px solid #C8E6C9; }
+    .upload-status.error { background: #FFEBEE; color: #C62828; border: 1px solid #FFCDD2; }
+
+    /* Validation results */
+    .validation-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .validation-card { background: var(--surface); border-radius: 8px; border: 1px solid var(--border); padding: 16px; }
+    .validation-card .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); margin-bottom: 4px; }
+    .validation-card .value { font-size: 28px; font-weight: 700; }
+    .validation-card .value.pass { color: var(--success); }
+    .validation-card .value.fail { color: var(--danger); }
+    .validation-card .value.warn { color: var(--warning); }
+
+    .validation-section { background: var(--surface); border-radius: 8px; border: 1px solid var(--border); margin-bottom: 16px; overflow: hidden; }
+    .validation-section-header { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--code-bg); display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+    .validation-section-header h3 { font-size: 14px; font-weight: 600; }
+    .validation-section-header .count { font-size: 12px; padding: 2px 8px; border-radius: 10px; font-weight: 600; }
+    .validation-section-header .count.ok { background: #E8F5E9; color: #2E7D32; }
+    .validation-section-header .count.bad { background: #FFEBEE; color: #C62828; }
+    .validation-section-header .count.warn { background: #FFF3E0; color: #E65100; }
+    .validation-section-body { display: block; }
+    .validation-item { padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 13px; display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+    .validation-item:last-child { border-bottom: none; }
+    .validation-item .event-name { font-weight: 600; font-family: monospace; }
+    .validation-item .detail { color: var(--text-secondary); font-size: 12px; }
+    .validation-item .tag { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 500; }
+    .tag-missing { background: #FFEBEE; color: #C62828; }
+    .tag-unexpected { background: #FFF3E0; color: #E65100; }
+    .tag-param-missing { background: #FFF9C4; color: #F57F17; }
+    .tag-param-extra { background: #E3F2FD; color: #1565C0; }
+
+    .screen-coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .coverage-card { background: var(--surface); border-radius: 8px; border: 1px solid var(--border); padding: 12px; }
+    .coverage-card .screen-name { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+    .coverage-bar { height: 8px; background: #E0E0E0; border-radius: 4px; overflow: hidden; margin-bottom: 4px; }
+    .coverage-bar-fill { height: 100%; border-radius: 4px; transition: width 0.3s ease; }
+    .coverage-bar-fill.full { background: var(--success); }
+    .coverage-bar-fill.partial { background: var(--warning); }
+    .coverage-bar-fill.none { background: var(--danger); }
+    .coverage-text { font-size: 12px; color: var(--text-secondary); }
+
+    /* Event list */
+    .event-list { background: var(--surface); border-radius: 8px; border: 1px solid var(--border); overflow: hidden; }
+    .event-list-header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: var(--code-bg); }
+    .event-list-header h3 { font-size: 14px; font-weight: 600; }
+    .event-count { font-size: 12px; color: var(--text-secondary); }
+    .event-row { display: grid; grid-template-columns: 70px 1fr 140px 120px; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); align-items: center; font-size: 13px; transition: background 0.1s ease; cursor: pointer; }
+    .event-row:last-child { border-bottom: none; }
+    .event-row:hover { background: #F8F9FA; }
+    .event-row.new-event { animation: highlight 1.5s ease; }
+    @keyframes highlight { 0% { background: #E3F2FD; } 100% { background: transparent; } }
+    .event-index { color: var(--text-secondary); font-family: monospace; font-size: 12px; }
+    .event-name { font-weight: 600; color: var(--text); word-break: break-all; }
+    .event-screen { color: var(--text-secondary); font-size: 12px; }
+    .event-time { color: var(--text-secondary); font-family: monospace; font-size: 11px; }
+    .event-params { display: none; }
+    .event-params.expanded { display: block; grid-column: 1 / -1; background: var(--code-bg); padding: 12px; border-radius: 6px; margin-top: 8px; font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--border); }
+    .empty-state { padding: 60px 20px; text-align: center; color: var(--text-secondary); }
+    .empty-state .icon { font-size: 48px; margin-bottom: 12px; opacity: 0.3; }
+    .empty-state h3 { font-size: 16px; margin-bottom: 8px; color: var(--text); }
+    .empty-state p { font-size: 14px; }
+    .session-info { background: var(--surface); padding: 12px 16px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 16px; display: flex; align-items: center; gap: 16px; font-size: 13px; }
+    .session-info .session-name { font-weight: 600; color: var(--primary); }
+    .session-info .session-meta { color: var(--text-secondary); }
+    .filters { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .filter-chip { padding: 4px 12px; border-radius: 16px; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary); transition: all 0.15s ease; }
+    .filter-chip.active { background: var(--primary); color: white; border-color: var(--primary); }
+    .filter-chip:hover:not(.active) { background: var(--bg); }
+    .connection-banner { padding: 8px 16px; text-align: center; font-size: 13px; font-weight: 500; display: none; }
+    .connection-banner.disconnected { display: block; background: #FFF3E0; color: #E65100; border-bottom: 1px solid #FFE0B2; }
+    .connection-banner.connected { display: block; background: #E8F5E9; color: #2E7D32; border-bottom: 1px solid #C8E6C9; }
+    .stats-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat-card { background: var(--surface); padding: 16px; border-radius: 8px; border: 1px solid var(--border); }
+    .stat-card .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); margin-bottom: 4px; }
+    .stat-card .value { font-size: 28px; font-weight: 700; color: var(--primary); }
+    .stat-card .value.danger { color: var(--danger); }
+    .stat-card .value.success { color: var(--success); }
+    .no-spec { padding: 40px; text-align: center; color: var(--text-secondary); background: var(--surface); border-radius: 8px; border: 1px solid var(--border); }
+    .no-spec h3 { margin-bottom: 8px; color: var(--text); }
+    @media (max-width: 768px) { .event-row { grid-template-columns: 1fr; gap: 4px; } .event-index { display: none; } .stats-bar { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Analytics Validator</h1>
+    <div id="connectionStatus" class="status-badge inactive">
+      <span class="status-dot inactive"></span>
+      Disconnected
+    </div>
+  </header>
+  <div id="connectionBanner" class="connection-banner"></div>
+  <div class="container">
+    <div class="controls">
+      <button id="btnStartSession" class="btn btn-primary" onclick="startSession()">Start Session</button>
+      <button id="btnEndSession" class="btn btn-danger" onclick="endSession()" disabled>End Session</button>
+      <button id="btnReset" class="btn btn-outline" onclick="resetSessions()">Reset All</button>
+      <input id="searchInput" class="search-box" type="text" placeholder="Search events..." oninput="filterEvents()">
+    </div>
+
+    <div id="sessionInfo" class="session-info" style="display:none;">
+      <span class="session-name" id="sessionName">-</span>
+      <span class="session-meta" id="sessionMeta">-</span>
+    </div>
+
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab('live')">Live Events</div>
+      <div class="tab" onclick="switchTab('validate')">Validation</div>
+    </div>
+
+    <!-- Live Events Tab -->
+    <div id="tab-live" class="tab-panel active">
+      <div class="stats-bar">
+        <div class="stat-card"><div class="label">Total Events</div><div class="value" id="statTotal">0</div></div>
+        <div class="stat-card"><div class="label">Unique Events</div><div class="value" id="statUnique">0</div></div>
+        <div class="stat-card"><div class="label">Screen Views</div><div class="value success" id="statScreens">0</div></div>
+        <div class="stat-card"><div class="label">Errors</div><div class="value danger" id="statErrors">0</div></div>
+      </div>
+      <div class="filters" id="filterChips"></div>
+      <div class="event-list">
+        <div class="event-list-header"><h3>Events</h3><span class="event-count" id="eventCount">0 events</span></div>
+        <div id="eventListBody">
+          <div class="empty-state">
+            <div class="icon">&#9673;</div>
+            <h3>Waiting for events...</h3>
+            <p>Start a session, then connect your app via WebSocket.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Validation Tab -->
+    <div id="tab-validate" class="tab-panel">
+      <div id="uploadSection">
+        <div class="upload-area" id="uploadArea" onclick="document.getElementById('fileInput').click()">
+          <div class="icon">&#128196;</div>
+          <h3>Upload Expected Events</h3>
+          <p>Drag & drop or click to upload a CSV or Excel (.xlsx) file</p>
+          <p style="margin-top:8px;font-size:12px;">Columns: Screen, Event Name, Trigger, Parameters</p>
+          <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" onchange="handleFileUpload(event)">
+        </div>
+      </div>
+      <div id="uploadStatus" class="upload-status" style="display:none;"></div>
+      <div id="validationResults" style="display:none;"></div>
+      <div id="reportActions" style="display:none;margin-bottom:16px;display:none;">
+        <a id="downloadReportBtn" href="/api/report" class="btn btn-primary" download>&#128229; Download Report</a>
+      </div>
+      <div id="noSpecMsg" class="no-spec" style="display:none;">
+        <h3>No Spec Loaded</h3>
+        <p>Upload a CSV or Excel file with expected events to enable validation.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    let events = [];
+    let activeSession = null;
+    let activeFilter = 'all';
+    let expectedEvents = null;
+    const ERROR_KEYWORDS = ['failure', 'failed', 'error', 'mismatch'];
+
+    // --- Connection ---
+    socket.on('connect', () => { updateConnectionStatus(true); fetchActiveSession(); checkExpectedEvents(); });
+    socket.on('disconnect', () => { updateConnectionStatus(false); });
+
+    function updateConnectionStatus(connected) {
+      const badge = document.getElementById('connectionStatus');
+      const banner = document.getElementById('connectionBanner');
+      if (connected) {
+        badge.className = 'status-badge active';
+        badge.innerHTML = '<span class="status-dot active"></span> Connected';
+        banner.className = 'connection-banner connected';
+        banner.textContent = 'Connected to server';
+        setTimeout(() => { banner.className = 'connection-banner'; }, 3000);
+      } else {
+        badge.className = 'status-badge inactive';
+        badge.innerHTML = '<span class="status-dot inactive"></span> Disconnected';
+        banner.className = 'connection-banner disconnected';
+        banner.textContent = 'Disconnected from server. Reconnecting...';
+      }
+    }
+
+    // --- Tabs ---
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      document.querySelector(`.tab[onclick="switchTab('${name}')"]`).classList.add('active');
+      document.getElementById(`tab-${name}`).classList.add('active');
+      if (name === 'validate') runValidation();
+    }
+
+    // --- Session Management ---
+    async function fetchActiveSession() {
+      try {
+        const res = await fetch('/api/active-session');
+        const session = await res.json();
+        if (session && session.status === 'active') activateSession(session);
+      } catch (e) { console.error('Failed to fetch active session:', e); }
+    }
+
+    async function checkExpectedEvents() {
+      try {
+        const res = await fetch('/api/expected-events');
+        const data = await res.json();
+        if (data) {
+          expectedEvents = data;
+          updateUploadUI();
+        }
+      } catch (e) { console.error('Failed to check expected events:', e); }
+    }
+
+    function activateSession(session) {
+      activeSession = session;
+      events = session.events || [];
+      document.getElementById('btnStartSession').disabled = true;
+      document.getElementById('btnEndSession').disabled = false;
+      document.getElementById('sessionInfo').style.display = 'flex';
+      document.getElementById('sessionName').textContent = session.name;
+      document.getElementById('sessionMeta').textContent = `Started ${formatTime(session.createdAt)} | ${events.length} events`;
+      renderEvents();
+      updateStats();
+      renderFilterChips();
+    }
+
+    function startSession() {
+      const name = prompt('Session name (optional):', `Session ${new Date().toLocaleTimeString()}`);
+      if (name === null) return;
+      socket.emit('session:start', { name: name || undefined });
+    }
+
+    function endSession() { socket.emit('session:end'); }
+    function resetSessions() {
+      if (!confirm('Reset all sessions? This cannot be undone.')) return;
+      socket.emit('session:reset');
+    }
+
+    socket.on('session:created', (data) => {
+      activateSession({ id: data.id, name: data.name, createdAt: new Date().toISOString(), events: [], status: 'active' });
+    });
+
+    socket.on('session:ended', (data) => {
+      if (activeSession) {
+        activeSession.status = 'ended';
+        document.getElementById('btnStartSession').disabled = false;
+        document.getElementById('btnEndSession').disabled = true;
+        document.getElementById('sessionMeta').textContent += ' | Ended';
+
+        if (expectedEvents && events.length > 0) {
+          downloadReport(data.id);
+        }
+      }
+    });
+
+    function downloadReport(sessionId) {
+      const url = sessionId ? `/api/report?session=${sessionId}` : '/api/report';
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    socket.on('session:reset', () => {
+      activeSession = null; events = []; expectedEvents = null;
+      document.getElementById('btnStartSession').disabled = false;
+      document.getElementById('btnEndSession').disabled = true;
+      document.getElementById('sessionInfo').style.display = 'none';
+      document.getElementById('uploadStatus').style.display = 'none';
+      document.getElementById('fileInput').value = '';
+      renderEvents(); updateStats(); renderFilterChips();
+      updateUploadUI();
+    });
+
+    // --- Events ---
+    socket.on('analytics:event', (entry) => {
+      events.push(entry);
+      updateStats();
+      renderFilterChips();
+      if (matchesFilter(entry)) appendEventRow(entry, events.length - 1, true);
+      const meta = document.getElementById('sessionMeta');
+      if (meta) meta.textContent = `Started ${activeSession ? formatTime(activeSession.createdAt) : '-'} | ${events.length} events`;
+      if (document.getElementById('tab-validate').classList.contains('active')) runValidation();
+    });
+
+    // --- File Upload ---
+    const uploadArea = document.getElementById('uploadArea');
+    uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('dragover'); });
+    uploadArea.addEventListener('dragleave', () => { uploadArea.classList.remove('dragover'); });
+    uploadArea.addEventListener('drop', (e) => {
+      e.preventDefault();
+      uploadArea.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      if (file) uploadFile(file);
+    });
+
+    function handleFileUpload(e) {
+      const file = e.target.files[0];
+      if (file) uploadFile(file);
+    }
+
+    async function uploadFile(file) {
+      const statusEl = document.getElementById('uploadStatus');
+      statusEl.style.display = 'flex';
+      statusEl.className = 'upload-status';
+      statusEl.textContent = 'Uploading...';
+
+      const formData = new FormData();
+      formData.append('file', file);
+
+      try {
+        const res = await fetch('/api/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+
+        expectedEvents = data.events;
+        statusEl.className = 'upload-status success';
+        statusEl.innerHTML = '&#10003; Loaded <strong>' + data.fileName + '</strong> — ' + data.eventCount + ' expected events';
+        updateUploadUI();
+        runValidation();
+      } catch (e) {
+        statusEl.className = 'upload-status error';
+        statusEl.innerHTML = '&#10007; Upload failed: ' + e.message;
+      }
+    }
+
+    function updateUploadUI() {
+      const area = document.getElementById('uploadArea');
+      const noSpec = document.getElementById('noSpecMsg');
+      const results = document.getElementById('validationResults');
+      const reportActions = document.getElementById('reportActions');
+
+      if (expectedEvents) {
+        area.classList.add('has-file');
+        area.querySelector('h3').textContent = expectedEvents.length + ' expected events loaded';
+        area.querySelector('p').textContent = 'Click or drop to replace';
+        noSpec.style.display = 'none';
+        results.style.display = 'block';
+        reportActions.style.display = 'block';
+        reportActions.style.marginBottom = '16px';
+      } else {
+        area.classList.remove('has-file');
+        area.querySelector('h3').textContent = 'Upload Expected Events';
+        area.querySelector('p').textContent = 'Drag & drop or click to upload a CSV or Excel (.xlsx) file';
+        noSpec.style.display = 'block';
+        results.style.display = 'none';
+        reportActions.style.display = 'none';
+      }
+    }
+
+    // --- Validation ---
+    async function runValidation() {
+      if (!expectedEvents) {
+        document.getElementById('validationResults').style.display = 'none';
+        document.getElementById('noSpecMsg').style.display = 'block';
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/validate');
+        const data = await res.json();
+        if (res.status === 400) {
+          document.getElementById('validationResults').innerHTML = '<div class="no-spec"><h3>No Events to Validate</h3><p>Start a session and connect your app via WebSocket to collect events.</p></div>';
+          document.getElementById('validationResults').style.display = 'block';
+          return;
+        }
+        renderValidation(data);
+      } catch (e) {
+        console.error('Validation failed:', e);
+      }
+    }
+
+    function renderValidation(data) {
+      const container = document.getElementById('validationResults');
+      const passRate = data.totalExpected > 0 ? Math.round((data.totalFired / data.totalExpected) * 100) : 0;
+
+      let html = '';
+
+      // Summary cards
+      html += '<div class="validation-summary">';
+      html += `<div class="validation-card"><div class="label">Pass Rate</div><div class="value ${passRate === 100 ? 'pass' : passRate >= 50 ? 'warn' : 'fail'}">${passRate}%</div></div>`;
+      html += `<div class="validation-card"><div class="label">Expected</div><div class="value">${data.totalExpected}</div></div>`;
+      html += `<div class="validation-card"><div class="label">Fired</div><div class="value pass">${data.totalFired}</div></div>`;
+      html += `<div class="validation-card"><div class="label">Missing</div><div class="value ${data.missing.length > 0 ? 'fail' : 'pass'}">${data.missing.length}</div></div>`;
+      html += `<div class="validation-card"><div class="label">Unexpected</div><div class="value ${data.unexpected.length > 0 ? 'warn' : 'pass'}">${data.unexpected.length}</div></div>`;
+      html += `<div class="validation-card"><div class="label">Param Issues</div><div class="value ${data.paramMismatches.length > 0 ? 'warn' : 'pass'}">${data.paramMismatches.length}</div></div>`;
+      html += '</div>';
+
+      // Screen coverage
+      html += '<h3 style="font-size:14px;margin-bottom:12px;">Screen Coverage</h3>';
+      html += '<div class="screen-coverage">';
+      for (const [screen, stats] of Object.entries(data.screenStats)) {
+        const pct = stats.total > 0 ? Math.round((stats.fired / stats.total) * 100) : 0;
+        const barClass = pct === 100 ? 'full' : pct > 0 ? 'partial' : 'none';
+        html += `<div class="coverage-card">
+          <div class="screen-name">${escapeHtml(screen)}</div>
+          <div class="coverage-bar"><div class="coverage-bar-fill ${barClass}" style="width:${pct}%"></div></div>
+          <div class="coverage-text">${stats.fired}/${stats.total} events (${pct}%)</div>
+        </div>`;
+      }
+      html += '</div>';
+
+      // Missing events
+      if (data.missing.length > 0) {
+        html += '<div class="validation-section">';
+        html += `<div class="validation-section-header"><h3>Missing Events</h3><span class="count bad">${data.missing.length}</span></div>`;
+        html += '<div class="validation-section-body">';
+        for (const m of data.missing) {
+          html += `<div class="validation-item">
+            <div><span class="event-name">${escapeHtml(m.eventName)}</span><br><span class="detail">${escapeHtml(m.screen)} &mdash; ${escapeHtml(m.trigger)}</span></div>
+            <span class="tag tag-missing">MISSING</span>
+          </div>`;
+        }
+        html += '</div></div>';
+      }
+
+      // Unexpected events
+      if (data.unexpected.length > 0) {
+        html += '<div class="validation-section">';
+        html += `<div class="validation-section-header"><h3>Unexpected Events</h3><span class="count warn">${data.unexpected.length}</span></div>`;
+        html += '<div class="validation-section-body">';
+        for (const u of data.unexpected) {
+          html += `<div class="validation-item">
+            <div><span class="event-name">${escapeHtml(u.eventName)}</span></div>
+            <span class="tag tag-unexpected">NOT IN SPEC</span>
+          </div>`;
+        }
+        html += '</div></div>';
+      }
+
+      // Parameter mismatches
+      if (data.paramMismatches.length > 0) {
+        html += '<div class="validation-section">';
+        html += `<div class="validation-section-header"><h3>Parameter Mismatches</h3><span class="count warn">${data.paramMismatches.length}</span></div>`;
+        html += '<div class="validation-section-body">';
+        for (const p of data.paramMismatches) {
+          let detail = '';
+          if (p.missingParams.length > 0) detail += `Missing: ${p.missingParams.join(', ')}`;
+          if (p.missingParams.length > 0 && p.extraParams.length > 0) detail += ' | ';
+          if (p.extraParams.length > 0) detail += `Extra: ${p.extraParams.join(', ')}`;
+          html += `<div class="validation-item">
+            <div><span class="event-name">${escapeHtml(p.eventName)}</span><br><span class="detail">${escapeHtml(detail)}</span></div>
+            <span class="tag tag-param-missing">PARAM MISMATCH</span>
+          </div>`;
+        }
+        html += '</div></div>';
+      }
+
+      // All passed
+      if (data.missing.length === 0 && data.unexpected.length === 0 && data.paramMismatches.length === 0 && data.totalExpected > 0) {
+        html += '<div style="text-align:center;padding:30px;background:#E8F5E9;border-radius:8px;border:1px solid #C8E6C9;"><h3 style="color:#2E7D32;margin-bottom:4px;">All Checks Passed</h3><p style="color:#2E7D32;">All expected events fired with correct parameters.</p></div>';
+      }
+
+      container.innerHTML = html;
+      container.style.display = 'block';
+      document.getElementById('noSpecMsg').style.display = 'none';
+    }
+
+    // --- Rendering ---
+    function renderEvents() {
+      const body = document.getElementById('eventListBody');
+      const filtered = events.filter(matchesFilter);
+      if (filtered.length === 0) {
+        body.innerHTML = '<div class="empty-state"><div class="icon">&#9673;</div><h3>' + (events.length === 0 ? 'Waiting for events...' : 'No matching events') + '</h3><p>' + (events.length === 0 ? 'Start a session, then connect your app via WebSocket.' : 'Try adjusting your search or filter.') + '</p></div>';
+        document.getElementById('eventCount').textContent = filtered.length + ' events';
+        return;
+      }
+      body.innerHTML = '';
+      filtered.forEach((entry, i) => appendEventRow(entry, events.indexOf(entry), false));
+      document.getElementById('eventCount').textContent = filtered.length + ' events';
+    }
+
+    function appendEventRow(entry, index, isNew) {
+      const body = document.getElementById('eventListBody');
+      const emptyState = body.querySelector('.empty-state');
+      if (emptyState) emptyState.remove();
+      const row = document.createElement('div');
+      row.className = 'event-row' + (isNew ? ' new-event' : '');
+      row.onclick = () => toggleParams(row);
+      const params = entry.parameters || {};
+      const screenName = params.screen_name || '-';
+      const time = entry.receivedAt ? formatTime(entry.receivedAt) : '-';
+      row.innerHTML = `<span class="event-index">#${index + 1}</span><span class="event-name">${escapeHtml(entry.eventName)}</span><span class="event-screen">${escapeHtml(screenName)}</span><span class="event-time">${time}</span><div class="event-params">${escapeHtml(JSON.stringify(params, null, 2))}</div>`;
+      body.appendChild(row);
+      document.getElementById('eventCount').textContent = events.filter(matchesFilter).length + ' events';
+      if (isNew) row.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+
+    function toggleParams(row) { row.querySelector('.event-params').classList.toggle('expanded'); }
+
+    // --- Stats ---
+    function updateStats() {
+      document.getElementById('statTotal').textContent = events.length;
+      document.getElementById('statUnique').textContent = new Set(events.map(e => e.eventName)).size;
+      document.getElementById('statScreens').textContent = events.filter(e => e.eventName === 'screen_view').length;
+      document.getElementById('statErrors').textContent = events.filter(e => {
+        const n = (e.eventName || '').toLowerCase();
+        const s = ((e.parameters || {}).status || '').toLowerCase();
+        return ERROR_KEYWORDS.some(k => n.includes(k)) || s === 'failure' || s === 'error';
+      }).length;
+    }
+
+    // --- Filters ---
+    function renderFilterChips() {
+      const container = document.getElementById('filterChips');
+      const names = [...new Set(events.map(e => e.eventName))].sort();
+      let html = `<span class="filter-chip ${activeFilter === 'all' ? 'active' : ''}" onclick="setFilter('all')">All</span>`;
+      names.forEach(name => { html += `<span class="filter-chip ${activeFilter === name ? 'active' : ''}" onclick="setFilter('${escapeHtml(name)}')">${escapeHtml(name)}</span>`; });
+      container.innerHTML = html;
+    }
+
+    function setFilter(filter) { activeFilter = filter; renderFilterChips(); renderEvents(); }
+    function matchesFilter(entry) {
+      if (activeFilter !== 'all' && entry.eventName !== activeFilter) return false;
+      const search = document.getElementById('searchInput').value.toLowerCase();
+      return !search || entry.eventName.toLowerCase().includes(search) || (entry.parameters?.screen_name || '').toLowerCase().includes(search);
+    }
+    function filterEvents() { renderEvents(); }
+
+    // --- Utilities ---
+    function formatTime(iso) { try { return new Date(iso).toLocaleTimeString(); } catch { return iso; } }
+    function escapeHtml(str) { if (typeof str !== 'string') str = String(str); return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    updateStats();
+  </script>
+</body>
+</html>
