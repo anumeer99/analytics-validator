@@ -15,7 +15,12 @@ const io = new Server(server, {
   cors: { origin: '*' }
 });
 
-const wss = new WebSocketServer({ noServer: true });
+const agentWss = new WebSocketServer({ noServer: true });
+
+// Log all TCP connections
+server.on('connection', (conn, info) => {
+  console.log(`[DIAG] TCP connection from ${conn.remoteAddress}`);
+});
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
@@ -89,7 +94,10 @@ function endSession(id) {
 function addEvent(sessionId, event) {
   if (!sessions[sessionId]) return null;
   const entry = {
-    ...event,
+    eventName: event.eventName,
+    parameters: event.parameters,
+    device: event.device || null,
+    source: event.source || 'websocket',
     receivedAt: new Date().toISOString(),
     serverTimestamp: Date.now()
   };
@@ -267,6 +275,10 @@ app.get('/api/active-session', (req, res) => {
   }
 });
 
+app.get('/api/agent-status', (req, res) => {
+  res.json({ connected: agentConnected, device: agentDeviceInfo });
+});
+
 // --- Upload Expected Events File ---
 
 app.post('/api/upload', upload.single('file'), (req, res) => {
@@ -339,12 +351,12 @@ app.get('/api/report', async (req, res) => {
   const originalHeaders = origColumns.filter(c => c.trim().toLowerCase() !== 'event name' && c.trim().toLowerCase() !== 'eventname');
   const eventColName = origColumns.find(c => c.trim().toLowerCase() === 'event name' || c.trim().toLowerCase() === 'eventname') || 'Event Name';
 
-  const allHeaders = [...originalHeaders, eventColName, 'Status', 'Trigger Timestamp', 'Validation Notes'];
+  const allHeaders = [...originalHeaders, eventColName, 'Status', 'Trigger Timestamp', 'Device', 'Validation Notes'];
 
   sheet.columns = allHeaders.map((h, i) => ({
     header: h,
     key: h,
-    width: i === allHeaders.length - 1 ? 40 : (i === allHeaders.length - 2 ? 20 : (i === allHeaders.length - 3 ? 15 : 18))
+    width: i === allHeaders.length - 1 ? 40 : (i === allHeaders.length - 2 ? 18 : (i === allHeaders.length - 3 ? 18 : (i === allHeaders.length - 4 ? 15 : 18)))
   }));
 
   const headerRow = sheet.getRow(1);
@@ -387,6 +399,8 @@ app.get('/api/report', async (req, res) => {
     if (isTriggered) {
       rowData['Status'] = 'Triggered';
       rowData['Trigger Timestamp'] = matches[0].receivedAt ? new Date(matches[0].receivedAt).toLocaleTimeString() : '';
+      const device = matches[0].device;
+      rowData['Device'] = device ? (device.model || device.serial || '') : '';
       const paramKeys = row.parameters ? row.parameters.split(',').map(p => p.trim()).filter(Boolean) : [];
       const actualParams = matches[0].parameters ? Object.keys(matches[0].parameters).filter(k => k !== 'receivedAt' && k !== 'serverTimestamp') : [];
       const missing = paramKeys.filter(p => !actualParams.includes(p));
@@ -398,6 +412,7 @@ app.get('/api/report', async (req, res) => {
     } else {
       rowData['Status'] = 'Not Triggered';
       rowData['Trigger Timestamp'] = '';
+      rowData['Device'] = '';
       rowData['Validation Notes'] = 'Event was never received';
     }
 
@@ -451,36 +466,73 @@ function handleAnalyticsEvent(data) {
 }
 
 server.on('upgrade', (req, socket, head) => {
-  if (req.url === '/ws') {
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req);
+  console.log(`[DIAG] Upgrade request: path=${req.url} from=${req.socket.remoteAddress}`);
+  if (req.url === '/agent') {
+    console.log('[DIAG] → Routing to Agent WebSocket server');
+    agentWss.handleUpgrade(req, socket, head, (ws) => {
+      agentWss.emit('connection', ws, req);
     });
   }
-  // Non-/ws paths are left alone for Socket.IO to handle
+  // Non-/agent paths are left alone for Socket.IO to handle
 });
 
-// --- Raw WebSocket Server (Android) ---
+// --- Agent WebSocket Server (ADB Bridge) ---
 
-wss.on('connection', (ws, req) => {
+let agentConnected = false;
+let agentDeviceInfo = null;
+
+agentWss.on('connection', (ws, req) => {
   const clientAddr = req.socket.remoteAddress;
-  console.log(`[WS] Device connected: ${clientAddr}`);
+  console.log(`[Agent WS] Agent connected: ${clientAddr}`);
+  agentConnected = true;
 
   ws.on('message', (raw) => {
     try {
-      const data = JSON.parse(raw.toString());
-      console.log(`[Event] ${data.eventName}`);
-      handleAnalyticsEvent(data);
+      const msg = JSON.parse(raw.toString());
+
+      switch (msg.type) {
+        case 'agent:hello':
+          agentDeviceInfo = msg.deviceInfo || null;
+          console.log(`[Agent WS] Agent hello — device: ${agentDeviceInfo?.model || 'unknown'}`);
+          ws.send(JSON.stringify({ type: 'agent:welcome' }));
+          io.emit('agent:status', { connected: true, device: agentDeviceInfo });
+          break;
+
+        case 'agent:device-info':
+          agentDeviceInfo = msg.deviceInfo || null;
+          io.emit('agent:status', { connected: true, device: agentDeviceInfo });
+          break;
+
+        case 'agent:event':
+          handleAnalyticsEvent({
+            eventName: msg.eventName,
+            parameters: msg.parameters,
+            device: msg.device,
+            source: 'adb'
+          });
+          break;
+
+        case 'agent:ping':
+          ws.send(JSON.stringify({ type: 'agent:pong' }));
+          break;
+
+        default:
+          console.log(`[Agent WS] Unknown message type: ${msg.type}`);
+      }
     } catch (e) {
-      console.error(`[WS] Invalid message: ${e.message}`);
+      console.error(`[Agent WS] Invalid message: ${e.message}`);
     }
   });
 
   ws.on('close', () => {
-    console.log(`[WS] Device disconnected: ${clientAddr}`);
+    console.log(`[Agent WS] Agent disconnected: ${clientAddr}`);
+    agentConnected = false;
+    agentDeviceInfo = null;
+    io.emit('agent:status', { connected: false, device: null });
   });
 
   ws.on('error', (err) => {
-    console.error(`[WS] Error: ${err.message}`);
+    console.error(`[Agent WS] Error: ${err.message}`);
   });
 });
 
@@ -523,6 +575,6 @@ io.on('connection', (socket) => {
 server.listen(PORT, () => {
   console.log(`\n  Analytics Validator`);
   console.log(`  Dashboard:  http://localhost:${PORT}`);
-  console.log(`  Android WS: ws://localhost:${PORT}/ws`);
+  console.log(`  Agent WS:   ws://localhost:${PORT}/agent`);
   console.log(`  API:        http://localhost:${PORT}/api/sessions\n`);
 });

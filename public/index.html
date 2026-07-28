@@ -110,7 +110,7 @@
     .event-list-header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: var(--code-bg); }
     .event-list-header h3 { font-size: 14px; font-weight: 600; }
     .event-count { font-size: 12px; color: var(--text-secondary); }
-    .event-row { display: grid; grid-template-columns: 70px 1fr 140px 120px; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); align-items: center; font-size: 13px; transition: background 0.1s ease; cursor: pointer; }
+    .event-row { display: grid; grid-template-columns: 60px 1fr 120px 100px 90px; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); align-items: center; font-size: 13px; transition: background 0.1s ease; cursor: pointer; }
     .event-row:last-child { border-bottom: none; }
     .event-row:hover { background: #F8F9FA; }
     .event-row.new-event { animation: highlight 1.5s ease; }
@@ -135,6 +135,12 @@
     .connection-banner { padding: 8px 16px; text-align: center; font-size: 13px; font-weight: 500; display: none; }
     .connection-banner.disconnected { display: block; background: #FFF3E0; color: #E65100; border-bottom: 1px solid #FFE0B2; }
     .connection-banner.connected { display: block; background: #E8F5E9; color: #2E7D32; border-bottom: 1px solid #C8E6C9; }
+    .device-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 12px; font-size: 13px; font-weight: 500; background: rgba(255, 255, 255, 0.15); color: rgba(255, 255, 255, 0.9); margin-left: 12px; }
+    .device-badge.connected { background: rgba(76, 175, 80, 0.25); color: #E8F5E9; }
+    .device-badge.disconnected { background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.5); }
+    .device-badge .device-icon { font-size: 14px; }
+    .header-right { display: flex; align-items: center; gap: 8px; }
+    .event-device { color: var(--text-secondary); font-size: 11px; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .stats-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
     .stat-card { background: var(--surface); padding: 16px; border-radius: 8px; border: 1px solid var(--border); }
     .stat-card .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); margin-bottom: 4px; }
@@ -143,15 +149,21 @@
     .stat-card .value.success { color: var(--success); }
     .no-spec { padding: 40px; text-align: center; color: var(--text-secondary); background: var(--surface); border-radius: 8px; border: 1px solid var(--border); }
     .no-spec h3 { margin-bottom: 8px; color: var(--text); }
-    @media (max-width: 768px) { .event-row { grid-template-columns: 1fr; gap: 4px; } .event-index { display: none; } .stats-bar { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 768px) { .event-row { grid-template-columns: 1fr; gap: 4px; } .event-index, .event-device { display: none; } .stats-bar { grid-template-columns: repeat(2, 1fr); } }
   </style>
 </head>
 <body>
   <header>
     <h1>Analytics Validator</h1>
-    <div id="connectionStatus" class="status-badge inactive">
-      <span class="status-dot inactive"></span>
-      Disconnected
+    <div class="header-right">
+      <div id="deviceBadge" class="device-badge disconnected">
+        <span class="device-icon">&#128241;</span>
+        <span id="deviceLabel">No device</span>
+      </div>
+      <div id="connectionStatus" class="status-badge inactive">
+        <span class="status-dot inactive"></span>
+        Disconnected
+      </div>
     </div>
   </header>
   <div id="connectionBanner" class="connection-banner"></div>
@@ -188,7 +200,7 @@
           <div class="empty-state">
             <div class="icon">&#9673;</div>
             <h3>Waiting for events...</h3>
-            <p>Start a session, then connect your app via WebSocket.</p>
+            <p>Start a session, then run the Android app in debug mode.</p>
           </div>
         </div>
       </div>
@@ -226,7 +238,7 @@
     const ERROR_KEYWORDS = ['failure', 'failed', 'error', 'mismatch'];
 
     // --- Connection ---
-    socket.on('connect', () => { updateConnectionStatus(true); fetchActiveSession(); checkExpectedEvents(); });
+    socket.on('connect', () => { updateConnectionStatus(true); fetchActiveSession(); checkExpectedEvents(); fetchAgentStatus(); });
     socket.on('disconnect', () => { updateConnectionStatus(false); });
 
     function updateConnectionStatus(connected) {
@@ -243,6 +255,38 @@
         badge.innerHTML = '<span class="status-dot inactive"></span> Disconnected';
         banner.className = 'connection-banner disconnected';
         banner.textContent = 'Disconnected from server. Reconnecting...';
+      }
+    }
+
+    // --- Agent / Device Status ---
+    let deviceConnected = false;
+    let deviceInfo = null;
+
+    socket.on('agent:status', (data) => {
+      deviceConnected = data.connected;
+      deviceInfo = data.device;
+      updateDeviceBadge();
+    });
+
+    async function fetchAgentStatus() {
+      try {
+        const res = await fetch('/api/agent-status');
+        const data = await res.json();
+        deviceConnected = data.connected;
+        deviceInfo = data.device;
+        updateDeviceBadge();
+      } catch (e) { /* ignore */ }
+    }
+
+    function updateDeviceBadge() {
+      const badge = document.getElementById('deviceBadge');
+      const label = document.getElementById('deviceLabel');
+      if (deviceConnected && deviceInfo) {
+        badge.className = 'device-badge connected';
+        label.textContent = deviceInfo.model || deviceInfo.serial || 'Device';
+      } else {
+        badge.className = 'device-badge disconnected';
+        label.textContent = 'No device';
       }
     }
 
@@ -426,7 +470,7 @@
         const res = await fetch('/api/validate');
         const data = await res.json();
         if (res.status === 400) {
-          document.getElementById('validationResults').innerHTML = '<div class="no-spec"><h3>No Events to Validate</h3><p>Start a session and connect your app via WebSocket to collect events.</p></div>';
+          document.getElementById('validationResults').innerHTML = '<div class="no-spec"><h3>No Events to Validate</h3><p>Start a session and run the Android app to collect events.</p></div>';
           document.getElementById('validationResults').style.display = 'block';
           return;
         }
@@ -527,7 +571,7 @@
       const body = document.getElementById('eventListBody');
       const filtered = events.filter(matchesFilter);
       if (filtered.length === 0) {
-        body.innerHTML = '<div class="empty-state"><div class="icon">&#9673;</div><h3>' + (events.length === 0 ? 'Waiting for events...' : 'No matching events') + '</h3><p>' + (events.length === 0 ? 'Start a session, then connect your app via WebSocket.' : 'Try adjusting your search or filter.') + '</p></div>';
+        body.innerHTML = '<div class="empty-state"><div class="icon">&#9673;</div><h3>' + (events.length === 0 ? 'Waiting for events...' : 'No matching events') + '</h3><p>' + (events.length === 0 ? 'Start a session, connect a device via ADB, and use the app.' : 'Try adjusting your search or filter.') + '</p></div>';
         document.getElementById('eventCount').textContent = filtered.length + ' events';
         return;
       }
@@ -546,7 +590,9 @@
       const params = entry.parameters || {};
       const screenName = params.screen_name || '-';
       const time = entry.receivedAt ? formatTime(entry.receivedAt) : '-';
-      row.innerHTML = `<span class="event-index">#${index + 1}</span><span class="event-name">${escapeHtml(entry.eventName)}</span><span class="event-screen">${escapeHtml(screenName)}</span><span class="event-time">${time}</span><div class="event-params">${escapeHtml(JSON.stringify(params, null, 2))}</div>`;
+      const device = entry.device;
+      const deviceLabel = device ? (device.model || device.serial || '-') : '-';
+      row.innerHTML = `<span class="event-index">#${index + 1}</span><span class="event-name">${escapeHtml(entry.eventName)}</span><span class="event-screen">${escapeHtml(screenName)}</span><span class="event-device" title="${escapeHtml(device ? device.serial : '')}">${escapeHtml(deviceLabel)}</span><span class="event-time">${time}</span><div class="event-params">${escapeHtml(JSON.stringify(params, null, 2))}</div>`;
       body.appendChild(row);
       document.getElementById('eventCount').textContent = events.filter(matchesFilter).length + ' events';
       if (isNew) row.scrollIntoView({ behavior: 'smooth', block: 'end' });
